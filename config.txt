@@ -1,0 +1,6 @@
+room_id = 1779910052
+log_file_create_interval = 3600
+log_file_save_interval = 60
+request_interval = 3
+logs_emoticon = False
+logs_emoticon_as_regular_danmaku = True
