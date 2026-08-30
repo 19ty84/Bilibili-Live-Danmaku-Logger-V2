@@ -25,11 +25,12 @@ log_list_shortened_length = DEFAULT_LOG_LIST_SHORTENED_LENGTH
 logs_emoticon = DEFAULT_LOGS_EMOTICON
 logs_emoticon_as_regular_danmaku = DEFAULT_LOGS_EMOTICON_AS_REGULAR_DANMAKU
 
-# 程序所在目录：config.txt / logs / emoticons 都基于它定位，
-# 从任意目录启动 `python <路径>/logger.py` 都不会出错。
+# Base directory of the script: config.txt / logs / emoticons are resolved
+# against it, so the program works when started from any working directory.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# 让 print 实时输出（重定向到文件/管道时也能立即看到），便于长时间运行后排障
+# Make print output appear immediately (even when redirected to a file or
+# pipe), which helps with debugging long-running deployments.
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(line_buffering=True)
@@ -38,10 +39,11 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 def timeline_to_timestamp(t) -> int:
-    """把 B 站 timeline（东八区时间）换算成 UTC 时间戳。
+    """Convert Bilibili's timeline (UTC+8) to a UTC Unix timestamp.
 
-    原实现用 time.mktime 会按服务器本地时区换算：服务器时区不是东八区
-    （如云服务器常见的 UTC）时，时间戳会整体偏移 8 小时。
+    The old implementation used time.mktime, which converts using the
+    server's local timezone: if the server is not UTC+8 (e.g. a cloud
+    server on UTC), all timestamps were shifted by 8 hours.
     """
     dt = datetime.strptime(t, "%Y-%m-%d %H:%M:%S").replace(
         tzinfo=timezone(timedelta(hours=8))
@@ -73,7 +75,7 @@ def main():
     for line in config:
         line = line.strip()
         if not line or line.startswith("#"):
-            # 忽略空行和 # 开头的注释
+            # Skip empty lines and lines starting with '#'
             continue
         try:
             key = line[: line.index("=")].strip()
@@ -111,13 +113,16 @@ def main():
     headers = {
         "Host": "api.live.bilibili.com",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        # 带上页面来源，避免被 B 站风控拦截（返回 412）
+        # Send page origin headers to avoid Bilibili's anti-crawler
+        # blocking the request with HTTP 412.
         "Referer": f"https://live.bilibili.com/{room_id}",
         "Origin": "https://live.bilibili.com",
     }
     data = {"roomid": room_id}
 
-    # 复用同一个 Session（TCP 连接复用），比每次新建连接更稳、更不容易被风控
+    # Reuse a single Session (TCP connection reuse): more stable and less
+    # likely to be flagged by the anti-crawler than opening a new connection
+    # for every request.
     session = requests.Session()
     session.headers.update(headers)
 
@@ -152,7 +157,9 @@ def main():
         )
         csv_writer_emoticon_log_file = csv.writer(emoticon_log_file_write)
 
-    fail_count = 0  # 连续请求失败次数：长时间失败说明网络异常或被风控
+    # Consecutive request failures: sustained failures indicate network
+    # issues or anti-crawler blocking.
+    fail_count = 0
 
     print(
         f"[{now_str()}] Logger started: room_id={room_id}, "
@@ -190,18 +197,19 @@ def main():
                 )
                 csv_writer_emoticon_log_file = csv.writer(emoticon_log_file_write)
         elif nowtime - log_last_save_time > log_file_save_interval:
-            # 保存日志：flush 即可，不需要关闭再重开。
-            # 原实现 close 后重开时丢了 newline=""，在 Windows 上
-            # 会导致 CSV 每行之间出现空行。
+            # Save the log: flushing is enough, no need to close and reopen.
+            # The old implementation reopened without newline="", which
+            # produced blank lines between CSV rows on Windows.
             log_file_write.flush()
             if emoticon_log_file_write:
                 emoticon_log_file_write.flush()
             log_last_save_time = nowtime
 
-        # Get danmaku from live room.
-        # 关键修复：必须设置 timeout。没有超时的话，网络异常（连接挂起、
-        # 服务器不响应）时 requests 会永久阻塞，程序看起来就像"卡住"——
-        # 长时间运行后最容易遇到这种情况。
+        # Get danmaku from the live room.
+        # Critical fix: a timeout is mandatory. Without it, a stalled
+        # connection (network hiccup, unresponsive server) makes requests
+        # block forever and the program appears to "freeze" — most likely
+        # to happen after long-running periods.
         try:
             response_json = session.post(
                 url=url, data=data, timeout=(request_timeout, request_timeout)
@@ -217,7 +225,9 @@ def main():
 
         fail_count = 0
 
-        # 校验响应结构：被风控 / 房间不存在 / 接口变更时可能没有 data.room
+        # Validate the response shape: data.room may be missing when
+        # blocked by the anti-crawler / the room does not exist / the
+        # API changed.
         try:
             room_msgs = response_json["data"]["room"]
         except (KeyError, TypeError):
@@ -237,9 +247,9 @@ def main():
                 timestamp = timeline_to_timestamp(timeline)
                 msg = [timestamp, timeline, uid, nickname, text]
 
-                # emoticon 字段对普通弹幕是 null，必须容错；
-                # 原实现直接 emoticon["emoticon_unique"] 会抛 TypeError
-                # 导致整个程序崩溃退出。
+                # The emoticon field is null for regular danmaku, so it
+                # must be handled defensively; the old implementation
+                # crashed with TypeError on emoticon["emoticon_unique"].
                 emoticon = content.get("emoticon") or {}
                 is_emoticon = bool(emoticon.get("emoticon_unique"))
                 emoticon_msg = [
@@ -251,7 +261,7 @@ def main():
                     emoticon.get("text", ""),
                 ]
 
-                # Check if the message exist in log_list
+                # Check if the message exists in log_list
                 if msg in log_list:
                     continue
 
@@ -263,7 +273,8 @@ def main():
                 if logs_emoticon and is_emoticon and csv_writer_emoticon_log_file:
                     csv_writer_emoticon_log_file.writerow(emoticon_msg)
             except Exception as e:
-                # 单条消息字段异常不应拖垮整个程序
+                # An unexpected field in a single message must not kill
+                # the whole program.
                 print(
                     f"[{now_str()}] Error processing danmaku: {e!r}, "
                     f"content={content!r}"

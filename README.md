@@ -1,4 +1,6 @@
 # Bilibili-Live-Danmaku-Logger-V2
+English | [中文](README.zh-CN.md)
+
 Gets danmaku from a Bilibili live room and logs them in csv files.
 
 ## How to use
@@ -64,3 +66,7 @@ The rows of the log files are `[timestamp, timeline, uid, nickname, emoticon["em
 - If a single danmaku message has unexpected fields (e.g. `emoticon` is null for regular danmaku), it is skipped with an error message instead of crashing the whole program.
 - Config file paths and log directories are resolved relative to the script location, so you can run it from any working directory.
 - Lines starting with `#` and empty lines in `config.txt` are ignored.
+
+## License
+
+[MIT](LICENSE)
